@@ -1,0 +1,98 @@
+# Parámetros del nodo del AEB (aeb_node) para El Fantástico en estacionamiento.
+# Valores calibrados con los bags del 2026-10-30 (ros2/BTN_D_MAX_3.md, §6). Cualquier clave de
+# aeb_ros/params.py se puede cambiar aquí o con --ros-args -p seccion.clave:=valor.
+aeb_node:
+  ros__parameters:
+    enable_output: false      # false = modo sombra: /aeb/accel_cmd siempre 0 (ver /aeb/accel_shadow)
+    limits_required: false    # true en el vehículo: sin /supervisor/limits vigente no frena
+    rate_hz: 20.0
+
+    topics:
+      objects: /radar_front/PointCloudObject
+      detections: /radar_front/PointCloudDetection
+      speed: /spdg/vehicle_speed
+      accel: /spdg/accel_long
+      yaw_rate: /spdg/yaw_rate
+      throttle: /spdg/throttle
+      driver_braking: /spdg/driver_braking
+      slope: /vehicle/slope
+      limits: /supervisor/limits
+      override: /aeb/override
+
+    aeb:
+      d_max: 3.0   # [m/s²] escala del BTN y tope del mando (límite de autoridad, ros2/BTN_D_MAX_3.md)
+      btn_on: 0.65   # activa con d_req >= btn_on × d_max (0.65 × 3 ≈ 2.0 m/s²); calibrado con los bags
+      tau: 0.5   # [s] retardo equivalente del freno (modelo del pedal: 50 % en ~0.5 s)
+      d0: 2.5   # [m] distancia final buscada al líder
+      btn_fcw: 0.4
+      ttc_fcw: 2.6
+      d_off: 0.5
+      release_closing_speed: 0.5
+      min_ego_speed: 2.777778   # [m/s] 10 km/h; por debajo no actúa (bajarlo duplica los falsos en el estacionamiento)
+      standstill_speed: 0.3
+      static_speed: 0.5
+      n_conf_moving: 2.0
+      n_conf_static: 3.0
+      a_ego_limits: [-12.0, 5.0]
+      a_ego_alpha: 0.3
+      yaw_rate_max_brake: 0.261799   # [rad/s] 15 °/s: girando más que esto solo alerta; -1 = sin restricción
+      release_hold_speed: 1.0
+
+    perception:
+      lane_half_width: 1.6
+      min_height: 0.25
+      max_height: 2.5
+      cluster_depth: 1.0
+      ema_alpha: 0.6
+      hold_frames: 3.0
+      ab_alpha: 0.5
+      new_track_jump: 2.5
+      a_lead_limits: [-10.0, 5.0]
+      a_lead_alpha: 0.3
+
+    crossing:
+      activa: true
+      ancho_vigilancia: 6.0
+      alcance: 45.0
+      eps_cluster: 0.6
+      percentil_borde: 10.0
+      doppler_min: 0.15
+      min_puntos: 1.0
+      max_puntos: 400.0
+      gate: 1.2
+      ab_alpha: 0.35
+      ema_doppler: 0.6
+      edad_min: 6.0
+      max_perdidos: 3.0
+      v_lat_min: 0.5
+      v_lat_max: 5.0
+      margen_s: 0.5
+      retencion: 4.0
+
+    radar:
+      mount_z: 0.5
+      min_range: 0.2
+      pitch_deg: 0.0
+      yaw_deg: -0.8
+      lateral_offset: 0.5
+      to_bumper: 0.17
+
+    objects:
+      source: "objetos"   # objetos (/radar_front/PointCloudObject) o detecciones (PointCloudDetection, no recomendado)
+      x_to_gap: 2.95   # [m] distancia de defensas = x del objeto - esto (medido contra /leader/state)
+      y_offset: 0.25
+      half_width: 1.6
+      range_max: 60.0
+      kappa_max: 0.2
+      v_min_curvature: 1.0
+      z_min: 0.4   # [m] descarta objetos bajos (reflejos del piso/topes)
+      birth_min: 4.0   # [m] descarta objetos que aparecen ya pegados a la defensa
+      n_confirm: 6.0   # ciclos del radar con distancia coherente antes de aceptar un objetivo (0.3 s)
+      confirm_gate: 0.5
+
+    inputs:
+      target_timeout: 0.25
+      ego_timeout: 0.35
+      limits_timeout: 0.5
+      throttle_override: 16.0   # /spdg/throttle crudo (14.9 en reposo): por encima libera la retención en parada
+      use_slope_pitch: false
