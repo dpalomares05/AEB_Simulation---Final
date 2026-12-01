@@ -8,6 +8,7 @@ aeb_node:
     rate_hz: 20.0
 
     topics:
+      tracks: /tracking/fastpoly_smart/tracks
       objects: /radar_front/PointCloudObject
       detections: /radar_front/PointCloudDetection
       speed: /spdg/vehicle_speed
@@ -78,7 +79,8 @@ aeb_node:
       to_bumper: 0.17
 
     objects:
-      source: "objetos"   # objetos (/radar_front/PointCloudObject) o detecciones (PointCloudDetection, no recomendado)
+      source: "tracks"    # tracks (/tracking/fastpoly_smart/tracks, LiDAR), objetos (/radar_front/PointCloudObject)
+                          # o detecciones (PointCloudDetection, no recomendado)
       x_to_gap: 2.95   # [m] distancia de defensas = x del objeto - esto (medido contra /leader/state)
       y_offset: 0.25
       half_width: 1.6
@@ -89,6 +91,20 @@ aeb_node:
       birth_min: 4.0   # [m] descarta objetos que aparecen ya pegados a la defensa
       n_confirm: 6.0   # ciclos del radar con distancia coherente antes de aceptar un objetivo (0.3 s)
       confirm_gate: 0.5
+
+    tracks:                   # objects.source: tracks (objects.py, select_lead_tracks)
+      front_x: 3.897          # [m] base_footprint (eje trasero) -> defensa delantera (wheelBase + axleToFront)
+      half_width: 1.25        # [m] medio ancho del corredor; la caja del objeto tiene que tocarlo
+      range_max: 60.0
+      kappa_max: 0.2
+      v_min_curvature: 1.0
+      min_prob: 0.0           # no subir: peatones y bicis vienen con 0.3-0.5
+      quietos_en_recta: true  # un objeto quieto cuenta solo si también está en el corredor recto (autos estacionados)
+      v_quieto: 0.5           # [m/s]
+      labels: [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]   # todas las clases
+      n_confirm: 2.0          # mensajes seguidos con el mismo ID (10 Hz)
+      compensar_latencia: true
+      latencia_max: 0.5       # [s]
 
     inputs:
       target_timeout: 0.25

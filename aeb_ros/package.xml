@@ -14,6 +14,7 @@
   <exec_depend>sensor_msgs_py</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>autoware_perception_msgs</exec_depend>  <!-- /tracking/fastpoly_smart/tracks (bdi_interfaces) -->
   <!-- av_msgs (bdi_interfaces) es opcional: si está compilado, el nodo escucha /supervisor/limits -->
 
   <test_depend>python3-pytest</test_depend>

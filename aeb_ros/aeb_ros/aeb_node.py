@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Nodo ROS 2 del AEB ("El Fantástico"): señales del vehículo -> aeb_core -> /aeb/accel_cmd.
 
-Entradas (tópicos de los bags del 2026-10-30, ver ros2/BTN_D_MAX_3.md):
-  /radar_front/PointCloudObject     sensor_msgs/PointCloud2   objetos del ARS548 (x, y, z, vx, vy)   [objetivo]
+Entradas (tópicos de los bags del 2026-10-30, ver ros2/BTN_D_MAX_3.md). El objetivo sale de UNA fuente
+(objects.source):
+  /tracking/fastpoly_smart/tracks   autoware_perception_msgs/TrackedObjects  tracks del stack (LiDAR + radar) [tracks]
+  /radar_front/PointCloudObject     sensor_msgs/PointCloud2   objetos del ARS548 (x, y, z, vx, vy)   [objetos]
   /radar_front/PointCloudDetection  sensor_msgs/PointCloud2   detecciones crudas (solo objects.source=detecciones)
   /spdg/vehicle_speed               std_msgs/Float64          km/h
   /spdg/accel_long                  std_msgs/Float64          m/s²
@@ -27,6 +29,7 @@ import math
 
 import rclpy
 from geometry_msgs.msg import Vector3Stamped
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
@@ -37,11 +40,17 @@ from aeb_ros.params import DEFAULTS
 from aeb_ros.runner import AebRunner
 
 try:
+    from autoware_perception_msgs.msg import TrackedObjects
+except ImportError:          # solo hace falta con objects.source = tracks
+    TrackedObjects = None
+
+try:
     from av_msgs.msg import CommandLimits
 except ImportError:          # sin av_msgs compilado: el nodo funciona sin /supervisor/limits
     CommandLimits = None
 
 TOPICS = {
+    "tracks": "/tracking/fastpoly_smart/tracks",
     "objects": "/radar_front/PointCloudObject",
     "detections": "/radar_front/PointCloudDetection",
     "speed": "/spdg/vehicle_speed",
@@ -94,7 +103,13 @@ class AebNode(Node):
         topic = lambda k: self.get_parameter(f"topics.{k}").value
         sd = qos_profile_sensor_data
 
-        if self.run.source == "objetos":
+        fuente = {"tracks": "tracks", "objetos": "objects"}.get(self.run.source, "detections")
+        if self.run.source == "tracks":
+            if TrackedObjects is None:
+                raise RuntimeError("objects.source = tracks necesita autoware_perception_msgs (bdi_interfaces): "
+                                   "compílalo y haz source de su install, o usa objects.source:=objetos")
+            self.create_subscription(TrackedObjects, topic("tracks"), self.on_tracks, sd)
+        elif self.run.source == "objetos":
             self.create_subscription(PointCloud2, topic("objects"), self.on_objects, sd)
         else:
             self.create_subscription(PointCloud2, topic("detections"), self.on_detections, sd)
@@ -120,7 +135,7 @@ class AebNode(Node):
         self.create_timer(1.0 / self.get_parameter("rate_hz").value, self.on_timer)
         p = self.run.p
         self.get_logger().info(
-            f"AEB listo. Fuente: {self.run.source} ({topic('objects' if self.run.source == 'objetos' else 'detections')}). "
+            f"AEB listo. Fuente: {self.run.source} ({topic(fuente)}). "
             f"D_max {p['aeb']['d_max']} m/s², btn_on {p['aeb']['btn_on']} (≈ {p['aeb']['btn_on'] * p['aeb']['d_max']:.2f}"
             f" m/s²), tau {p['aeb']['tau']} s, d0 {p['aeb']['d0']} m. "
             f"{'SALIDA ACTIVA' if self.run.enable_output else 'MODO SOMBRA (/aeb/accel_cmd = 0)'}; "
@@ -129,6 +144,10 @@ class AebNode(Node):
 
     def now_s(self):
         return self.get_clock().now().nanoseconds * 1e-9
+
+    def on_tracks(self, msg):
+        st = msg.header.stamp
+        self.run.on_tracks(self.now_s(), st.sec + st.nanosec * 1e-9, cv.tracked_objects_array(msg))
 
     def on_objects(self, msg):
         x, y, z, vx, vy = cv.pointcloud2_fields(msg, ("x", "y", "z", "vx", "vy"))
@@ -157,7 +176,9 @@ class AebNode(Node):
                "v_ego": _finite(self.run.speed), "a_ego": _finite(self.run.accel),
                "yaw_rate_deg": _finite(-math.degrees(self.run.yaw)), "driver_braking": self.run.driver_braking,
                "throttle": _finite(self.run.throttle), "candidato": _finite(lead.distance) if lead else None,
-               "confirm": self.run.confirm.count, "released": s.released, "enable_output": self.run.enable_output}
+               "confirm": (self.run.track_confirm.count if self.run.source == "tracks" else self.run.confirm.count),
+               "latencia": _finite(self.run.latency), "fuente": self.run.source,
+               "released": s.released, "enable_output": self.run.enable_output}
         self.pub_debug.publish(String(data=json.dumps(dbg)))
         self._log_changes(o, s, dbg)
 
@@ -187,7 +208,7 @@ def main():
     node = AebNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):   # Humble: Ctrl+C llega como ExternalShutdownException
         pass
     finally:
         node.destroy_node()

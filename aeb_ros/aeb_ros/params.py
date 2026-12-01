@@ -64,7 +64,8 @@ DEFAULTS = {
         "to_bumper": 0.17,          # [m] el radar está esto detrás de la defensa (x 3.70 vs defensa ~3.87)
     },
     "objects": {
-        "source": "objetos",        # "objetos" (/radar_front/PointCloudObject) o "detecciones" (PointCloudDetection)
+        "source": "tracks",         # "tracks" (/tracking/fastpoly_smart/tracks), "objetos" (/radar_front/PointCloudObject)
+                                    # o "detecciones" (PointCloudDetection)
         "x_to_gap": 2.95,           # [m] distancia de defensas = x - esto (medido contra /leader/state)
         "y_offset": 0.25,           # [m] y respecto del eje del auto = y + esto
         "half_width": 1.6,          # [m] medio ancho del corredor (centro del objeto)
@@ -75,6 +76,22 @@ DEFAULTS = {
         "birth_min": 4.0,           # [m] se ignoran objetos que aparecieron a menos de esto (nacen junto a la defensa)
         "n_confirm": 6,             # ciclos del radar (20 Hz) con distancia coherente antes de aceptar el objetivo
         "confirm_gate": 0.5,        # [m] error permitido entre la distancia medida y la predicha
+    },
+    "tracks": {                     # fuente "tracks" (objects.py, select_lead_tracks). Calibrado con los bags del
+                                    # 2026-10-30 (reporte_replay): 7 activaciones falsas en 28 min, 0 choques en 11
+        "front_x": 3.897,           # [m] eje trasero (base_footprint) -> defensa delantera: wheelBase 2.900 + axleToFront 0.997
+        "half_width": 1.25,         # [m] medio ancho del corredor: medio ancho del auto (0.98) + 0.27; la CAJA tiene que tocarlo
+        "range_max": 60.0,          # [m]
+        "kappa_max": 0.2,           # [1/m]
+        "v_min_curvature": 1.0,     # [m/s]
+        "min_prob": 0.0,            # existence_probability mínima
+        "quietos_en_recta": True,   # objetos quietos: además del corredor curvo, tienen que estar en el recto
+        "v_quieto": 0.5,            # [m/s] velocidad absoluta por debajo de la cual un objeto se considera quieto
+        "labels": [0, 1, 2, 3, 4, 5, 6, 7],  # clases aceptadas: 0 desconocido, 1 auto, 2 camión, 3 bus, 4 remolque,
+                                             # 5 moto, 6 bici, 7 peatón
+        "n_confirm": 2,             # mensajes seguidos con el mismo ID antes de aceptar el objetivo (10 Hz)
+        "compensar_latencia": True,  # proyectar la distancia de header.stamp al instante actual
+        "latencia_max": 0.5,        # [s] tope de la compensación (y más vieja que esto el mensaje se descarta)
     },
     "inputs": {
         "target_timeout": 0.25,     # [s]
@@ -101,7 +118,8 @@ def merged(overrides=None):
 def build_pipeline(p):
     """AebPipeline con el perfil p (salida de merged()).
 
-    objects.source = "objetos": objetivo elegido de la lista de objetos del radar -> LeadTracker (fuente "lider").
+    objects.source = "tracks" u "objetos": objetivo elegido de los tracks del stack o de la lista de objetos del radar
+        -> LeadTracker (fuente "lider").
     objects.source = "detecciones": detecciones crudas -> RadarTarget (+ predicción de cruce si está activa).
     """
     per, rad, aeb = p["perception"], p["radar"], p["aeb"]
@@ -109,7 +127,7 @@ def build_pipeline(p):
     per = dict(per, a_lead_limits=tuple(per["a_lead_limits"]))
     logic_p = dict(aeb, a_ego_limits=tuple(aeb["a_ego_limits"]))
     logic = RequiredDecelAEB(logic_p, d_max=aeb["d_max"])
-    if p["objects"]["source"] == "objetos":
+    if p["objects"]["source"] in ("objetos", "tracks"):
         return AebPipeline(LeadTracker(per), logic, p["inputs"]["target_timeout"], p["inputs"]["ego_timeout"],
                            "lider")
     perception = RadarTarget(per, rad["mount_z"], rad["min_range"], pitch)

@@ -12,14 +12,14 @@ Además del núcleo:
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from aeb_core.interfaces import EgoState
 from aeb_core.logic import DETENIDO
 from aeb_ros import conversions as cv
-from aeb_ros.objects import LeadConfirm, ObjectTracks, select_lead
+from aeb_ros.objects import LeadConfirm, ObjectTracks, TrackConfirm, select_lead, select_lead_tracks
 from aeb_ros.params import build_pipeline, merged
 
 NAN = float("nan")
@@ -41,6 +41,8 @@ class AebRunner:
         o = self.p["objects"]
         self.confirm = LeadConfirm(o["n_confirm"], o["confirm_gate"])
         self.tracks = ObjectTracks()
+        self.track_confirm = TrackConfirm(self.p["tracks"]["n_confirm"])
+        self.latency = NAN          # latencia del último mensaje de tracks [s] (diagnóstico)
         self.lead_raw = None        # candidato antes de confirmar (diagnóstico)
         self.enable_output = enable_output
         self.limits_required = limits_required
@@ -97,6 +99,26 @@ class AebRunner:
         o = self.p["objects"]
         self.lead_raw = select_lead(x, y, vx, v, -self.yaw, o, z=z, first_gap=np.asarray(first_x) - o["x_to_gap"])
         lead = self.confirm.update(t, self.lead_raw, v)
+        self.pipe.on_lead(t, lead)
+        return lead
+
+    def on_tracks(self, t, stamp, arr):
+        """/tracking/fastpoly_smart/tracks como array (conversions.tracked_objects_array). t: llegada; stamp:
+        header.stamp (el instante que describe). Devuelve el LeadState elegido (o None)."""
+        if self.source != "tracks":
+            return None
+        p = self.p["tracks"]
+        v = self.speed if math.isfinite(self.speed) else 0.0
+        lat = t - stamp
+        self.latency = lat
+        if lat > p["latencia_max"]:
+            return None                 # demasiado viejo: no se usa (si no llegan nuevos, salta el timeout)
+        lead_raw, tid = select_lead_tracks(arr, v, -self.yaw, p)
+        if lead_raw is not None and p["compensar_latencia"] and lat > 0.0:
+            # la distancia describe el instante stamp: se proyecta con la velocidad de cierre hasta ahora
+            lead_raw = replace(lead_raw, distance=max(lead_raw.distance - (v - lead_raw.speed) * lat, 0.0))
+        self.lead_raw = lead_raw
+        lead = self.track_confirm.update(lead_raw, tid)
         self.pipe.on_lead(t, lead)
         return lead
 

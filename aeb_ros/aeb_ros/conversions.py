@@ -5,6 +5,11 @@ Convenciones verificadas en los bags del 2026-10-30 (contra /lio/odometry, ros2/
   /spdg/yaw_rate        deg/s, positivo a la izquierda (antihorario)
   radar `v`             m/s, negativo al acercarse (igual que aeb_core)
   radar x, y, azimuth   x adelante, y a la IZQUIERDA (ROS, REP-103)
+  /tracking/fastpoly_smart/tracks (autoware_perception_msgs/TrackedObjects), verificado en el bag DOE:
+                        marco base_footprint (eje trasero, x adelante, y a la izquierda); pose = CENTRO de la caja;
+                        twist en el marco DEL OBJETO (girar por su yaw) y ABSOLUTO (autos estacionados: 0);
+                        el yaw puede venir girado 180° (el líder sale con yaw ≈ 180° y vx < 0); llega ~0.15 s
+                        después de header.stamp
 
 aeb_core usa y a la DERECHA y yaw_rate positivo a la derecha (convención heredada de CARLA).
 """
@@ -51,6 +56,42 @@ def pointcloud2_fields(msg, names=("x", "y", "z", "v")):
                    "itemsize": msg.point_step})
     arr = np.frombuffer(bytes(msg.data), dtype=dt, count=n)
     return [arr[k].astype(float) for k in names]
+
+
+# Columnas de tracked_objects_array (orden fijo: lo usan objects.py, el replay y el simulador)
+TRACK_COLS = ("x", "y", "yaw", "vx", "vy", "length", "width", "label", "prob", "id")
+T = {k: i for i, k in enumerate(TRACK_COLS)}
+
+
+def tracked_objects_array(msg):
+    """autoware_perception_msgs/TrackedObjects -> array (N, 10) con las columnas TRACK_COLS.
+
+    x, y: centro de la caja en el marco del mensaje [m]; yaw [rad]; vx, vy: velocidad ABSOLUTA en el marco del ego
+    (ya girada desde el marco del objeto) [m/s]; length, width [m]; label: clase de mayor probabilidad
+    (ObjectClassification: 0 desconocido, 1 auto, 2 camión, 3 bus, 4 remolque, 5 moto, 6 bici, 7 peatón);
+    prob: existence_probability; id: primeros 6 bytes del UUID como número (para seguir el mismo track).
+    """
+    out = np.empty((len(msg.objects), len(TRACK_COLS)))
+    for i, o in enumerate(msg.objects):
+        k = o.kinematics
+        p, q = k.pose_with_covariance.pose.position, k.pose_with_covariance.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        tw = k.twist_with_covariance.twist.linear
+        c, s = math.cos(yaw), math.sin(yaw)
+        label = max(o.classification, key=lambda cl: cl.probability).label if o.classification else 0
+        uid = int.from_bytes(bytes(o.object_id.uuid[:6]), "little")
+        out[i] = (p.x, p.y, yaw, c * tw.x - s * tw.y, s * tw.x + c * tw.y, o.shape.dimensions.x,
+                  o.shape.dimensions.y, label, o.existence_probability, uid)
+    return out
+
+
+def box_extent(x, y, yaw, length, width):
+    """Esquinas de las cajas (arrays) -> (x_min, y_min, y_max) en el marco del ego."""
+    x, y, yaw, hl, hw = (np.asarray(a, float) for a in (x, y, yaw, 0.5 * np.asarray(length), 0.5 * np.asarray(width)))
+    c, s = np.abs(np.cos(yaw)), np.abs(np.sin(yaw))
+    ex = hl * c + hw * s            # media extensión de la caja en x
+    ey = hl * s + hw * c            # media extensión en y
+    return x - ex, y - ey, y + ey
 
 
 def speed_kmh_to_mps(kmh):

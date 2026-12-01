@@ -1,4 +1,5 @@
-"""Objetivo a partir de la lista de objetos del ARS548 (/radar_front/PointCloudObject).
+"""Objetivo del AEB: de los tracks del stack (fuente "tracks", al final) o de la lista de objetos del ARS548
+(/radar_front/PointCloudObject, fuente "objetos").
 
 Por qué no las detecciones crudas: en los bags del 2026-10-30 la elevación de cada detección es muy ruidosa
 (los puntos de un auto a 10 m van de z = −3.7 a +0.3 m), así que el filtro de altura de RadarTarget descarta al
@@ -20,6 +21,7 @@ import math
 import numpy as np
 
 from aeb_core.interfaces import LeadState
+from aeb_ros.conversions import T, box_extent
 
 
 def in_corridor(x, y, v_ego, yaw_rate_left, p):
@@ -141,4 +143,65 @@ class LeadConfirm:
             else:
                 self.count += 1
         self._last, self._stamp = lead, t
+        return lead if self.count >= self.n_confirm else None
+
+
+# ---------- Fuente "tracks": /tracking/fastpoly_smart/tracks (tracker del stack, LiDAR + radar) ----------
+#
+# Cajas 3D de la red del LiDAR seguidas por el tracker del stack, con ID estable y velocidad absoluta: no traen los
+# reflejos del piso ni los objetos que nacen pegados a la defensa del radar, así que aquí no hacen falta z_min,
+# birth_min ni la confirmación por distancia. Ver conversions.tracked_objects_array para el formato.
+#   distancia de defensas = x_min de la caja (esquina más cercana) − front_x (eje trasero -> defensa delantera)
+#   corredor: la caja tiene que entrar en ±half_width del camino (curvo con el giro), medido en su borde más cercano
+#   velocidad del objetivo: la componente x de su velocidad absoluta
+
+def select_lead_tracks(arr, v_ego, yaw_rate_left, p):
+    """Track más cercano dentro del corredor -> (LeadState, id) o (None, None).
+
+    arr: array de conversions.tracked_objects_array. v_ego [m/s]. yaw_rate_left [rad/s] positivo a la izquierda.
+    p: sección "tracks" de params.
+    """
+    arr = np.asarray(arr, float).reshape(-1, len(T))
+    if len(arr) == 0:
+        return None, None
+    x_min, y_min, y_max = box_extent(arr[:, T["x"]], arr[:, T["y"]], arr[:, T["yaw"]], arr[:, T["length"]],
+                                     arr[:, T["width"]])
+    gap = x_min - p["front_x"]
+    kappa = yaw_rate_left / v_ego if v_ego > p["v_min_curvature"] else 0.0
+    kappa = max(-p["kappa_max"], min(p["kappa_max"], kappa))
+    y_path = 0.5 * kappa * np.maximum(x_min, 0.0) ** 2
+    m = (gap > -0.5) & (gap < p["range_max"])
+    m &= (y_max > y_path - p["half_width"]) & (y_min < y_path + p["half_width"])     # la caja toca el corredor
+    if p.get("quietos_en_recta", False):
+        # un objeto quieto solo cuenta si además está en el corredor recto: girando, el corredor curvo alcanza a los
+        # autos estacionados del costado (en los bags, la mayoría de las activaciones falsas)
+        quieto = np.hypot(arr[:, T["vx"]], arr[:, T["vy"]]) < p.get("v_quieto", 0.5)
+        recto = (y_max > -p["half_width"]) & (y_min < p["half_width"])
+        m &= ~quieto | recto
+    m &= arr[:, T["prob"]] >= p.get("min_prob", 0.0)
+    labels = p.get("labels")
+    if labels:
+        m &= np.isin(arr[:, T["label"]], labels)
+    if not m.any():
+        return None, None
+    i = np.flatnonzero(m)[np.argmin(gap[m])]
+    return LeadState(distance=max(float(gap[i]), 0.0), speed=float(arr[i, T["vx"]]), accel=math.nan), arr[i, T["id"]]
+
+
+class TrackConfirm:
+    """El objetivo se entrega cuando el MISMO track (mismo ID) fue el elegido en n_confirm mensajes seguidos."""
+
+    def __init__(self, n_confirm):
+        self.n_confirm = n_confirm
+        self.reset()
+
+    def reset(self):
+        self.id, self.count = None, 0
+
+    def update(self, lead, track_id):
+        if lead is None:
+            self.reset()
+            return None
+        self.count = self.count + 1 if track_id == self.id else 1
+        self.id = track_id
         return lead if self.count >= self.n_confirm else None
