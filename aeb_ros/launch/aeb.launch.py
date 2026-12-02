@@ -24,6 +24,9 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("can", default_value="false",
                               description="true: aeb_can manda la trama 0xD2 a la Speedgoat por /to_can_bus"),
+        DeclareLaunchArgument("cancelar_con_freno", default_value="false",
+                              description="true: /spdg/driver_braking cancela el pedido de freno (en el vehículo se "
+                                          "activa con el propio frenado del AEB: dejar en false)"),
         DeclareLaunchArgument("prueba_decel", default_value="0.0",
                               description="PRUEBA: != 0 -> la trama 0xD2 manda siempre este DecelReq [m/s²], sin el AEB"),
         DeclareLaunchArgument("prueba_brake", default_value="false",
@@ -39,6 +42,7 @@ def generate_launch_description():
         Node(package="aeb_ros", executable="aeb_node_can", output="screen",
              condition=IfCondition(a("can")),
              parameters=[a("params"), {
+                 "cancelar_con_freno": ParameterValue(a("cancelar_con_freno"), value_type=bool),
                  "prueba_decel": ParameterValue(a("prueba_decel"), value_type=float),
                  "prueba_brake": ParameterValue(a("prueba_brake"), value_type=bool),
                  "enable_output": ParameterValue(a("enable_output"), value_type=bool),
