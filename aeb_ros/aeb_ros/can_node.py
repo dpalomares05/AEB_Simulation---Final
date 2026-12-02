@@ -9,9 +9,13 @@ Salida:
   /to_can_bus             can_msgs/Frame     ID 0xD2, 4 bytes (formato en aeb_ros/can_frame.py)
 
     ros2 launch aeb_ros aeb.launch.py can:=true enable_output:=true
+
+aeb_node_can corre aeb_node y aeb_can en UN solo proceso: en ROS 2 Humble eso es un solo participante DDS. En el
+vehículo CycloneDDS tiene pocos lugares libres (Failed to find a free participant index) y con dos procesos el
+segundo no arrancaba. aeb.launch.py lo usa con can:=true.
 """
 import rclpy
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import Float32, Float64, String
@@ -71,6 +75,24 @@ def main():
         pass
     finally:
         node.destroy_node()
+        rclpy.try_shutdown()
+
+
+def main_juntos():
+    """aeb_node + aeb_can en un solo proceso (un solo participante DDS)."""
+    from aeb_ros.aeb_node import AebNode
+    rclpy.init()
+    nodos = [AebNode(), AebCanNode()]
+    ex = SingleThreadedExecutor()
+    for n in nodos:
+        ex.add_node(n)
+    try:
+        ex.spin()
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        for n in nodos:
+            n.destroy_node()
         rclpy.try_shutdown()
 
 
