@@ -62,12 +62,13 @@ class RequiredDecelAEB:
         self._a_e = 0.0
         self.d_req = 0.0
         self.btn = self.d_cmd = 0.0    # d_cmd: desaceleración que corresponde a la demanda [m/s²]
+        self._peak = 0.0               # BTN máximo de la frenada en curso (params["hold_until_stop"])
 
     def reset(self):
         """Vuelve al reposo; también libera la retención en parada (DETENIDO)."""
         self.state = INACTIVO
         self._conf = 0
-        self.d_req = self.btn = self.d_cmd = 0.0
+        self.d_req = self.btn = self.d_cmd = self._peak = 0.0
 
     def step(self, target_valid, distance, closing_speed, ego_speed, ego_accel, target_accel, yaw_rate=0.0):
         """Devuelve (estado, demanda [%], ttc).
@@ -91,7 +92,13 @@ class RequiredDecelAEB:
         n_conf = p["n_conf_static"] if static else p["n_conf_moving"]
         self._conf = self._conf + 1 if self.btn >= p["btn_on"] else 0
 
-        if self.state in (FRENANDO, DETENIDO):
+        hold = p.get("hold_until_stop", False)
+        if self.state in (FRENANDO, DETENIDO) and hold:
+            # Frenar hasta parar: una vez en FRENANDO no se suelta (ni por perder el objetivo ni porque baje d_req)
+            # hasta que el ego se detiene. Solo un reset (acelerador, falta de datos del ego) lo libera.
+            if ego_speed < p["standstill_speed"]:
+                self.state = DETENIDO
+        elif self.state in (FRENANDO, DETENIDO):
             # Ante un objeto estático el freno se mantiene hasta la parada; con un objetivo
             # en movimiento se libera cuando ya no se acerca y casi no hace falta frenar.
             if ego_speed < p["standstill_speed"]:
@@ -101,12 +108,16 @@ class RequiredDecelAEB:
                 self.state = INACTIVO
         elif ego_speed >= p["min_ego_speed"] and self._conf >= n_conf and not self._turning(yaw_rate):
             self.state = FRENANDO
+            self._peak = 0.0
         elif ego_speed >= p["min_ego_speed"] and (self.btn >= p["btn_fcw"] or ttc < p["ttc_fcw"]):
             self.state = ALERTA
         else:
             self.state = INACTIVO
 
-        if self.state == FRENANDO:
+        if self.state == FRENANDO and hold:
+            self._peak = max(self._peak, self.btn)              # nunca baja: al menos lo que pidió al activarse
+            demand = 100.0 * self._peak
+        elif self.state == FRENANDO:
             demand = 100.0 * self.btn                           # lo que hace falta, hasta el 100 % (D_max)
         elif self.state == DETENIDO:
             demand = 100.0                                      # retención en parada
