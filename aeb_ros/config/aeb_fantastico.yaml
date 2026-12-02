@@ -38,6 +38,7 @@ aeb_node:
       a_ego_alpha: 0.3
       yaw_rate_max_brake: 0.261799   # [rad/s] 15 °/s: girando más que esto solo alerta; -1 = sin restricción
       release_hold_speed: 1.0
+      hold_until_stop: true   # en FRENANDO no suelta hasta detenerse (mando que nunca baja); el acelerador lo libera
 
     perception:
       lane_half_width: 1.6
