@@ -36,6 +36,7 @@ class AebRunner:
 
         self.p = merged(overrides)
         self.pipe = build_pipeline(self.p)
+        self.pipe.logic.allow_virtual_evaluation()
         o = self.p["objects"]
         self.confirm = LeadConfirm(o["n_confirm"], o["confirm_gate"])
         self.tracks = ObjectTracks()
