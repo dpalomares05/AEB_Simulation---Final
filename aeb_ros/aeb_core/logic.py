@@ -31,28 +31,30 @@ def required_deceleration(d, v_c, v_e, a_e, a_l, tau, d0, d_max):
     dp = d - v_c * tau - 0.5 * (a_e - a_l) * tau ** 2 - d0
     vep = max(v_e + a_e * tau, 0.0)
     vlp = max(v_l + a_l * tau, 0.0)
-    d_l = max(-a_l, 0.0)            # solo cuenta la frenada del objetivo
+    d_l = max(-a_l, 0.0)
     vr = vep - vlp
     if dp <= 0.05:
         return d_max
     if vep <= 0.0:
-        # Con la frenada actual se detiene dentro de τ: hace falta MANTENERLA (no soltar). Devolver 0
-        # hacía que el freno se soltara y se volviera a aplicar en ciclos alternos justo antes de parar.
         return max(-a_e, 0.0)
     # Paso 2: casos de Jansson / CAMP invertidos
-    if vlp <= 0.0:                                          # objeto estático o líder ya detenido
+    if vlp <= 0.0:
         return vep ** 2 / (2 * dp)
-    d_s = vep ** 2 / (2 * (dp + vlp ** 2 / (2 * d_l))) if d_l > 1e-3 else 0.0   # el líder se detendrá
+    d_s = vep ** 2 / (2 * (dp + vlp ** 2 / (2 * d_l))) if d_l > 1e-3 else 0.0
     if vr <= 0.0:
-        return d_s                                          # 0 si el líder no frena
-    d_m = d_l + vr ** 2 / (2 * dp)                          # el líder sigue en movimiento
-    if d_l > 1e-3 and (2 * dp / vr) > (vlp / d_l):          # se detiene antes de igualar velocidades
+        return d_s
+    d_m = d_l + vr ** 2 / (2 * dp)
+    if d_l > 1e-3 and (2 * dp / vr) > (vlp / d_l):
         return d_s
     return d_m
 
 
 class RequiredDecelAEB:
-    """Lógica continua: activación por BTN y mando = deceleración requerida."""
+    """Candidato experimental: BTN y enclavamiento estático. Solo modo sombra.
+
+    Usar exclusivamente con el runner experimental que bloquea la salida física.
+    No validado para actuación, recuperación de identidad ni fallos de supervisor.
+    """
 
     def __init__(self, params, d_max):
         self.p = params
@@ -61,21 +63,20 @@ class RequiredDecelAEB:
         self._conf = 0
         self._a_e = 0.0
         self.d_req = 0.0
-        self.btn = self.d_cmd = 0.0    # d_cmd: desaceleración que corresponde a la demanda [m/s²]
+        self.btn = self.d_cmd = 0.0
+        self._static_latch = False
+        self._last_demand = 0.0
 
     def reset(self):
-        """Vuelve al reposo; también libera la retención en parada (DETENIDO)."""
+        """Vuelve al reposo y borra la memoria de emergencia."""
         self.state = INACTIVO
         self._conf = 0
         self.d_req = self.btn = self.d_cmd = 0.0
+        self._static_latch = False
+        self._last_demand = 0.0
 
     def step(self, target_valid, distance, closing_speed, ego_speed, ego_accel, target_accel, yaw_rate=0.0):
-        """Devuelve (estado, demanda [%], ttc).
-
-        yaw_rate [rad/s]: con params["yaw_rate_max_brake"] (opcional) no se empieza a frenar mientras el ego gira
-        más que eso (el corredor recto deja entrar objetos del costado en las curvas); solo alerta. Un frenado
-        ya iniciado no se suelta por girar.
-        """
+        """Devuelve (estado, demanda virtual [%], ttc)."""
         p = self.p
         a_meas = min(max(ego_accel, p["a_ego_limits"][0]), p["a_ego_limits"][1])
         self._a_e = a_e = p["a_ego_alpha"] * a_meas + (1 - p["a_ego_alpha"]) * self._a_e
@@ -92,24 +93,36 @@ class RequiredDecelAEB:
         self._conf = self._conf + 1 if self.btn >= p["btn_on"] else 0
 
         if self.state in (FRENANDO, DETENIDO):
-            # Ante un objeto estático el freno se mantiene hasta la parada; con un objetivo
-            # en movimiento se libera cuando ya no se acerca y casi no hace falta frenar.
             if ego_speed < p["standstill_speed"]:
                 self.state = DETENIDO
-            elif self.state == FRENANDO and (not target_valid or (not static and self.d_req < p["d_off"]
-                                                                  and closing_speed <= p["release_closing_speed"])):
-                self.state = INACTIVO
+            elif self.state == FRENANDO:
+                if not target_valid:
+                    if not self._static_latch:
+                        self.state = INACTIVO
+                elif (not static and self.d_req < p["d_off"]
+                      and closing_speed <= p["release_closing_speed"]):
+                    self.state = INACTIVO
         elif ego_speed >= p["min_ego_speed"] and self._conf >= n_conf and not self._turning(yaw_rate):
             self.state = FRENANDO
+            self._static_latch = bool(static)
         elif ego_speed >= p["min_ego_speed"] and (self.btn >= p["btn_fcw"] or ttc < p["ttc_fcw"]):
             self.state = ALERTA
         else:
             self.state = INACTIVO
 
+        if self.state == INACTIVO:
+            self._static_latch = False
+            self._last_demand = 0.0
+
         if self.state == FRENANDO:
-            demand = 100.0 * self.btn                           # lo que hace falta, hasta el 100 % (D_max)
+            if self._static_latch and not target_valid:
+                demand = self._last_demand
+            else:
+                demand = 100.0 * self.btn
+                if target_valid and static and demand > 0.0:
+                    self._last_demand = demand
         elif self.state == DETENIDO:
-            demand = 100.0                                      # retención en parada
+            demand = 100.0
         else:
             demand = 0.0
         self.d_cmd = demand / 100.0 * self.d_max
@@ -134,9 +147,6 @@ class StagedTTCAEB:
         """Devuelve (estado, demanda [%], ttc)."""
         p = self.p
         ttc = time_to_collision(distance, closing_speed) if target_valid else math.inf
-
-        # Una vez frenando, el freno se mantiene enclavado hasta detenerse
-        # o hasta que el objetivo deja de acercarse.
         if self.state in BRAKING_STATES:
             if ego_speed < p["standstill_speed"]:
                 self.state = DETENIDO
@@ -154,7 +164,6 @@ class StagedTTCAEB:
             self.state = ALERTA
         else:
             self.state = INACTIVO
-
         demand = {
             FRENADO_PARCIAL: p["partial_demand_pct"],
             FRENADO_TOTAL: p["full_demand_pct"],
