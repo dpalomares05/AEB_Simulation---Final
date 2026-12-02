@@ -78,7 +78,9 @@ ros2 launch aeb_ros aeb.launch.py can:=true                         # trama al b
 ```
 
 - `BrakeReq = 1` solo en `FRENANDO` o `DETENIDO`, con `enable_output:=true`. Si no, `BrakeReq = 0` y `DecelReq = 0`.
-- **El conductor frenando** (`/spdg/driver_braking = 1`) cancela el pedido de inmediato, y no vuelve a pedir hasta
+- **El conductor frenando** NO cancela el pedido por defecto: en el vehículo `/spdg/driver_braking` se activa con el
+  propio frenado del AEB. La Speedgoat le da prioridad al pedal del conductor. Con `cancelar_con_freno:=true`, sí lo
+  cancela de inmediato y no vuelve a pedir hasta
   que el AEB sale de `FRENANDO`/`DETENIDO`.
 - Si `aeb_node` deja de publicar más de 0.2 s, la trama sigue saliendo con `BrakeReq = 0` y `DecelReq = 0`.
 - Sin `can:=true` no se escribe nada en el bus.
