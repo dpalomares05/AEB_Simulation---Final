@@ -59,6 +59,30 @@ Tiene que haber **un solo `aeb_node`** corriendo (`ros2 node list`).
 3. Avisar si algún tópico de entrada tiene otro nombre en el vehículo. Se cambia en `config/aeb_fantastico.yaml`
    (`topics.*`), sin tocar el código.
 
+## Freno por CAN (aeb_can)
+
+`aeb_can` manda la desaceleración del AEB a la Speedgoat por `/to_can_bus` (`can_msgs/Frame`), con la trama
+**0xD2** (11 bits, 4 bytes, Intel, **50 Hz**):
+
+| Bytes | Señal | Tipo | Escala |
+|---|---|---|---|
+| 0–1 | `AEB_DecelReq` | int16 | 0.001 m/s² por bit, **negativa al frenar** (0 sin frenar) |
+| 2 (bit 0) | `AEB_BrakeReq` | 1 bit | 1 = el AEB pide frenar |
+| 3 | `AEB_Counter` | uint8 | +1 por trama, vuelve a 0 después de 255 |
+
+Ejemplo: −2.5 m/s² con el contador en 7 → `3C F6 01 07`.
+
+```bash
+ros2 launch aeb_ros aeb.launch.py can:=true enable_output:=true     # el AEB frena (manejo manual)
+ros2 launch aeb_ros aeb.launch.py can:=true                         # trama al bus, pero siempre en 0 (sombra)
+```
+
+- `BrakeReq = 1` solo en `FRENANDO` o `DETENIDO`, con `enable_output:=true`. Si no, `BrakeReq = 0` y `DecelReq = 0`.
+- **El conductor frenando** (`/spdg/driver_braking = 1`) cancela el pedido de inmediato, y no vuelve a pedir hasta
+  que el AEB sale de `FRENANDO`/`DETENIDO`.
+- Si `aeb_node` deja de publicar más de 0.2 s, la trama sigue saliendo con `BrakeReq = 0` y `DecelReq = 0`.
+- Sin `can:=true` no se escribe nada en el bus.
+
 ## Entradas
 
 | Tópico | Tipo | Unidad |
@@ -102,7 +126,7 @@ Los parámetros están calibrados con las grabaciones del 2026-10-30 y viven en 
 ## Estructura
 
 ```
-aeb_ros/        adaptador a ROS: nodo, conversión de unidades, selección del objetivo
+aeb_ros/        adaptador a ROS: nodo, conversión de unidades, selección del objetivo, aeb_can (trama CAN)
 aeb_core/       lógica del AEB, sin ROS
 config/         parámetros y nombres de tópicos
 launch/         aeb.launch.py
