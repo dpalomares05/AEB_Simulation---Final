@@ -2,6 +2,7 @@
 
 Entradas crudas -> conversions -> AebPipeline -> demanda virtual [m/s²].
 Mantiene la lógica original de liberación en parada. El comando físico es cero.
+Vigencia independiente para velocidad y aceleración del ego.
 La autoridad del supervisor y la retención física aún requieren validación HIL.
 """
 
@@ -53,14 +54,18 @@ class AebRunner:
         self.authority = None
         self.limits_stamp = None
         self._ego_stamp = None
+        self._speed_stamp = None
+        self._accel_stamp = None
 
     # ---------- entradas (t en s, unidades del vehículo) ----------
     def on_speed_kmh(self, t, kmh):
         self.speed = cv.speed_kmh_to_mps(kmh)
+        self._speed_stamp = t
         self._send_ego(t)
 
     def on_accel(self, t, a):
         self.accel = float(a)
+        self._accel_stamp = t
         self._send_ego(t)
 
     def on_yaw_rate_deg(self, t, deg_s):
@@ -126,10 +131,17 @@ class AebRunner:
                                                             r["to_bumper"]))
 
     def _send_ego(self, t):
-        if math.isfinite(self.speed):
-            self.pipe.on_ego(t, EgoState(speed=self.speed, accel=self.accel, pitch=self.pitch,
-                                         driver_override=self.override, yaw_rate=self.yaw))
-            self._ego_stamp = t
+        # La vigencia del ego depende de ambas señales, no del último callback.
+        if self._speed_stamp is None or self._accel_stamp is None:
+            return
+
+        stamp = min(self._speed_stamp, self._accel_stamp)
+        self.pipe.on_ego(
+            stamp,
+            EgoState(speed=self.speed, accel=self.accel, pitch=self.pitch,
+                     driver_override=self.override, yaw_rate=self.yaw)
+        )
+        self._ego_stamp = stamp
 
     # ---------- ciclo ----------
     def limits_ok(self, t):
