@@ -4,7 +4,7 @@
 Entradas:
   /aeb/accel_cmd          std_msgs/Float32   de aeb_node (0 en modo sombra: con enable_output false no frena)
   /aeb/state              std_msgs/String    de aeb_node
-  /spdg/driver_braking    std_msgs/Float64   0/1: el conductor frena -> cancela el pedido
+  /spdg/driver_braking    std_msgs/Float64   0/1: solo con cancelar_con_freno:=true cancela el pedido
 Salida:
   /to_can_bus             can_msgs/Frame     ID 0xD2, 4 bytes (formato en aeb_ros/can_frame.py)
 
@@ -33,7 +33,11 @@ class AebCanNode(Node):
         P = lambda k, v: self.declare_parameter(k, v).value
         self.can_id = P("can_id", CAN_ID)
         rate = P("rate_hz", 50.0)
-        self.aeb = AebCan(timeout=P("timeout_s", 0.2), cancelar_con_freno=P("cancelar_con_freno", True))
+        # cancelar_con_freno: apagado por defecto. En el vehículo /spdg/driver_braking se pone en 1 con el PROPIO
+        # frenado del AEB (el actuador pisa el pedal), y cancelaba el pedido a media frenada. El conductor sigue
+        # pudiendo anular: la Speedgoat le da prioridad a su pedal.
+        cancelar = P("cancelar_con_freno", False)
+        self.aeb = AebCan(timeout=P("timeout_s", 0.2), cancelar_con_freno=cancelar)
         # Modo de prueba: prueba_decel != 0 -> manda siempre ese DecelReq (y BrakeReq = prueba_brake), sin el AEB
         prueba_decel, prueba_brake = P("prueba_decel", 0.0), P("prueba_brake", False)
         if prueba_decel != 0.0:
@@ -50,7 +54,8 @@ class AebCanNode(Node):
         self._ultimo = None
         self.create_timer(1.0 / rate, self.on_timer)
         self.get_logger().info(f"aeb_can listo: ID 0x{self.can_id:X}, {rate:.0f} Hz -> "
-                               f"{self.get_parameter('topics.can_out').value}")
+                               f"{self.get_parameter('topics.can_out').value}; cancelar con /spdg/driver_braking: "
+                               f"{'SÍ' if cancelar else 'no'}")
 
     def now_s(self):
         return self.get_clock().now().nanoseconds * 1e-9

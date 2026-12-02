@@ -35,13 +35,14 @@ class AebCan:
 
     - BrakeReq = 1 solo si el AEB está en FRENANDO o DETENIDO, pide desaceleración (/aeb/accel_cmd < 0), sus datos
       son recientes y el conductor no lo canceló. Si BrakeReq = 0, DecelReq = 0.
-    - Freno del conductor (/spdg/driver_braking = 1): manda 0 de inmediato y no vuelve a pedir hasta que el AEB sale
-      de FRENANDO/DETENIDO (así no se reengancha cuando el conductor suelta el pedal).
+    - Freno del conductor (/spdg/driver_braking = 1), solo con cancelar_con_freno=True: manda 0 de inmediato y no
+      vuelve a pedir hasta que el AEB sale de FRENANDO/DETENIDO. Apagado por defecto: en el vehículo esa señal también
+      se activa con el frenado del propio AEB.
     - Si /aeb/accel_cmd o /aeb/state llevan más de `timeout` s sin llegar (aeb_node caído): 0. El contador sigue.
     - Modo de prueba: con `fijo = (decel, brake)` manda siempre ese valor e ignora al AEB (para probar la Speedgoat).
     """
 
-    def __init__(self, timeout=0.2, cancelar_con_freno=True):
+    def __init__(self, timeout=0.2, cancelar_con_freno=False):
         self.timeout = timeout
         self.cancelar_con_freno = cancelar_con_freno
         self.accel = self.state = None
