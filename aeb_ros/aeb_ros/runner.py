@@ -1,14 +1,8 @@
-"""AebRunner: aeb_core con las señales del vehículo, sin ROS. Lo usan el nodo (aeb_node.py) y el replay (offline.py).
+"""AebRunner experimental: solo validación en modo sombra, sin actuación física.
 
-Entradas crudas (unidades del vehículo) -> conversions -> AebPipeline -> mando [m/s²] recortado.
-
-Además del núcleo:
-- Retención en parada (DETENIDO): el núcleo la mantiene hasta un reset. Aquí se libera cuando el conductor pisa el
-  acelerador (throttle > throttle_override) o si el ego vuelve a moverse (> release_hold_speed: la retención ya no
-  está actuando, p. ej. en modo sombra o con el conductor manejando).
-- driver_override del núcleo (anula el AEB mientras dure) queda para una señal explícita (`on_override`); el freno
-  del conductor no anula el AEB.
-- Tope: min(d_max, |min_accel| de /supervisor/limits) y sin autoridad longitudinal -> 0.
+Entradas crudas -> conversions -> AebPipeline -> demanda virtual [m/s²].
+Mantiene la lógica original de liberación en parada. El comando físico es cero.
+La autoridad del supervisor y la retención física aún requieren validación HIL.
 """
 
 import math
@@ -27,24 +21,27 @@ NAN = float("nan")
 
 @dataclass
 class Salida:
-    out: object                 # aeb_core AebOutput
-    accel_cmd: float            # [m/s²] lo que va a /aeb/accel_cmd (negativo al frenar)
-    accel_shadow: float         # [m/s²] lo mismo sin enable_output ni autoridad (modo sombra)
-    limit: float                # [m/s²] tope en vigor
-    released: str               # "" o motivo de liberación de la retención en este ciclo
+    out: object
+    accel_cmd: float
+    accel_shadow: float
+    limit: float
+    released: str
 
 
 class AebRunner:
     def __init__(self, overrides=None, enable_output=False, limits_required=False):
+        if enable_output:
+            raise RuntimeError("Experimental AEB latch: shadow mode only")
+
         self.p = merged(overrides)
         self.pipe = build_pipeline(self.p)
         o = self.p["objects"]
         self.confirm = LeadConfirm(o["n_confirm"], o["confirm_gate"])
         self.tracks = ObjectTracks()
         self.track_confirm = TrackConfirm(self.p["tracks"]["n_confirm"])
-        self.latency = NAN          # latencia del último mensaje de tracks [s] (diagnóstico)
-        self.lead_raw = None        # candidato antes de confirmar (diagnóstico)
-        self.enable_output = enable_output
+        self.latency = NAN
+        self.lead_raw = None
+        self.enable_output = False
         self.limits_required = limits_required
         self.speed = self.accel = NAN
         self.yaw = 0.0
@@ -53,7 +50,7 @@ class AebRunner:
         self.driver_braking = False
         self.override = False
         self.min_accel = None
-        self.authority = None       # None: no ha llegado /supervisor/limits
+        self.authority = None
         self.limits_stamp = None
         self._ego_stamp = None
 
@@ -67,7 +64,7 @@ class AebRunner:
         self._send_ego(t)
 
     def on_yaw_rate_deg(self, t, deg_s):
-        self.yaw = cv.yaw_rate_deg_left_to_rad_right(deg_s)     # núcleo: positivo a la derecha
+        self.yaw = cv.yaw_rate_deg_left_to_rad_right(deg_s)
 
     def on_slope(self, t, grade):
         if self.p["inputs"].get("use_slope_pitch", False):
@@ -103,8 +100,7 @@ class AebRunner:
         return lead
 
     def on_tracks(self, t, stamp, arr):
-        """/tracking/fastpoly_smart/tracks como array (conversions.tracked_objects_array). t: llegada; stamp:
-        header.stamp (el instante que describe). Devuelve el LeadState elegido (o None)."""
+        """/tracking/fastpoly_smart/tracks como array."""
         if self.source != "tracks":
             return None
         p = self.p["tracks"]
@@ -112,10 +108,9 @@ class AebRunner:
         lat = t - stamp
         self.latency = lat
         if lat > p["latencia_max"]:
-            return None                 # demasiado viejo: no se usa (si no llegan nuevos, salta el timeout)
+            return None
         lead_raw, tid = select_lead_tracks(arr, v, -self.yaw, p)
         if lead_raw is not None and p["compensar_latencia"] and lat > 0.0:
-            # la distancia describe el instante stamp: se proyecta con la velocidad de cierre hasta ahora
             lead_raw = replace(lead_raw, distance=max(lead_raw.distance - (v - lead_raw.speed) * lat, 0.0))
         self.lead_raw = lead_raw
         lead = self.track_confirm.update(lead_raw, tid)
@@ -123,7 +118,7 @@ class AebRunner:
         return lead
 
     def on_radar_points(self, t, x, y, z, v):
-        """/radar_front/PointCloudDetection (solo con objects.source = "detecciones")."""
+        """/radar_front/PointCloudDetection (solo con objects.source = detecciones)."""
         if self.source != "detecciones":
             return
         r = self.p["radar"]
@@ -147,10 +142,9 @@ class AebRunner:
         out = self.pipe.tick(t)
         lim_fresh = self.limits_ok(t)
         limit = cv.brake_limit(self.p["aeb"]["d_max"], self.min_accel if lim_fresh else None)
-        authority = (self.authority if lim_fresh else False) if self.limits_required else \
-            (self.authority if lim_fresh else True)
         shadow = cv.accel_command(out, limit)
-        cmd = cv.accel_command(out, limit, enabled=self.enable_output, longitudinal_authority=authority)
+        # Esta referencia experimental nunca solicita actuación física.
+        cmd = 0.0
         return Salida(out, cmd, shadow, limit, released)
 
     def _release_hold(self):
