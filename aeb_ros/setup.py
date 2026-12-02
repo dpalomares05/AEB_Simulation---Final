@@ -22,5 +22,6 @@ setup(
     description="Nodo ROS 2 del AEB de El Fantástico",
     license="Proprietary",
     entry_points={"console_scripts": ["aeb_node = aeb_ros.aeb_node:main",
-                                     "aeb_can = aeb_ros.can_node:main"]},
+                                     "aeb_can = aeb_ros.can_node:main",
+                                     "aeb_node_can = aeb_ros.can_node:main_juntos"]},
 )

@@ -82,6 +82,7 @@ ros2 launch aeb_ros aeb.launch.py can:=true                         # trama al b
   que el AEB sale de `FRENANDO`/`DETENIDO`.
 - Si `aeb_node` deja de publicar más de 0.2 s, la trama sigue saliendo con `BrakeReq = 0` y `DecelReq = 0`.
 - Sin `can:=true` no se escribe nada en el bus.
+- Con `can:=true`, `aeb_node` y `aeb_can` corren en **un solo proceso** (`aeb_node_can`): ocupa un solo participante DDS.
 
 ## Entradas
 
