@@ -24,6 +24,10 @@ def generate_launch_description():
         DeclareLaunchArgument("use_sim_time", default_value="false"),
         DeclareLaunchArgument("can", default_value="false",
                               description="true: aeb_can manda la trama 0xD2 a la Speedgoat por /to_can_bus"),
+        DeclareLaunchArgument("prueba_decel", default_value="0.0",
+                              description="PRUEBA: != 0 -> la trama 0xD2 manda siempre este DecelReq [m/s²], sin el AEB"),
+        DeclareLaunchArgument("prueba_brake", default_value="false",
+                              description="PRUEBA: BrakeReq que acompaña a prueba_decel"),
         Node(package="aeb_ros", executable="aeb_node", name="aeb_node", output="screen",
              condition=UnlessCondition(a("can")),
              parameters=[a("params"), {
@@ -35,6 +39,8 @@ def generate_launch_description():
         Node(package="aeb_ros", executable="aeb_node_can", output="screen",
              condition=IfCondition(a("can")),
              parameters=[a("params"), {
+                 "prueba_decel": ParameterValue(a("prueba_decel"), value_type=float),
+                 "prueba_brake": ParameterValue(a("prueba_brake"), value_type=bool),
                  "enable_output": ParameterValue(a("enable_output"), value_type=bool),
                  "limits_required": ParameterValue(a("limits_required"), value_type=bool),
                  "use_sim_time": ParameterValue(a("use_sim_time"), value_type=bool)}]),
