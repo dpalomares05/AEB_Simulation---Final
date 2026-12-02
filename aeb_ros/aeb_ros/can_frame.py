@@ -38,6 +38,7 @@ class AebCan:
     - Freno del conductor (/spdg/driver_braking = 1): manda 0 de inmediato y no vuelve a pedir hasta que el AEB sale
       de FRENANDO/DETENIDO (así no se reengancha cuando el conductor suelta el pedal).
     - Si /aeb/accel_cmd o /aeb/state llevan más de `timeout` s sin llegar (aeb_node caído): 0. El contador sigue.
+    - Modo de prueba: con `fijo = (decel, brake)` manda siempre ese valor e ignora al AEB (para probar la Speedgoat).
     """
 
     def __init__(self, timeout=0.2, cancelar_con_freno=True):
@@ -48,6 +49,7 @@ class AebCan:
         self.conductor_frena = False
         self.cancelado = False
         self.counter = 0
+        self.fijo = None              # (decel_req, brake_req): modo de prueba, manda siempre esto
 
     def on_accel_cmd(self, t, a):
         self.accel, self.t_accel = float(a), t
@@ -62,6 +64,11 @@ class AebCan:
 
     def tick(self, t):
         """-> (bytes de la trama, decel_req, brake_req, motivo). Avanza el contador."""
+        if self.fijo is not None:
+            decel, brake = self.fijo
+            data = encode(decel, brake, self.counter)
+            self.counter = (self.counter + 1) & 0xFF
+            return data, decel, brake, "PRUEBA: valor fijo, el AEB no se usa"
         if self.cancelar_con_freno and self.conductor_frena and self.state in ESTADOS_FRENO:
             self.cancelado = True
         fresco = t - self.t_accel <= self.timeout and t - self.t_state <= self.timeout

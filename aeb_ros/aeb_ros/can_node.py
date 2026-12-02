@@ -9,6 +9,8 @@ Salida:
   /to_can_bus             can_msgs/Frame     ID 0xD2, 4 bytes (formato en aeb_ros/can_frame.py)
 
     ros2 launch aeb_ros aeb.launch.py can:=true enable_output:=true
+    ros2 launch aeb_ros aeb.launch.py can:=true prueba_decel:=-1.0                       # prueba: fijo, BrakeReq 0
+    ros2 launch aeb_ros aeb.launch.py can:=true prueba_decel:=-1.0 prueba_brake:=true    # prueba: fijo, BrakeReq 1
 
 aeb_node_can corre aeb_node y aeb_can en UN solo proceso: en ROS 2 Humble eso es un solo participante DDS. En el
 vehículo CycloneDDS tiene pocos lugares libres (Failed to find a free participant index) y con dos procesos el
@@ -32,6 +34,12 @@ class AebCanNode(Node):
         self.can_id = P("can_id", CAN_ID)
         rate = P("rate_hz", 50.0)
         self.aeb = AebCan(timeout=P("timeout_s", 0.2), cancelar_con_freno=P("cancelar_con_freno", True))
+        # Modo de prueba: prueba_decel != 0 -> manda siempre ese DecelReq (y BrakeReq = prueba_brake), sin el AEB
+        prueba_decel, prueba_brake = P("prueba_decel", 0.0), P("prueba_brake", False)
+        if prueba_decel != 0.0:
+            self.aeb.fijo = (float(prueba_decel), bool(prueba_brake))
+            self.get_logger().warning(f"MODO PRUEBA: la trama manda SIEMPRE DecelReq {prueba_decel:.3f} m/s², "
+                                      f"BrakeReq {int(bool(prueba_brake))}. El AEB no se usa.")
         self.create_subscription(Float32, P("topics.accel_cmd", "/aeb/accel_cmd"),
                                  lambda m: self.aeb.on_accel_cmd(self.now_s(), m.data), 10)
         self.create_subscription(String, P("topics.state", "/aeb/state"),
