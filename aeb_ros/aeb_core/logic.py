@@ -50,10 +50,10 @@ def required_deceleration(d, v_c, v_e, a_e, a_l, tau, d0, d_max):
 
 
 class RequiredDecelAEB:
-    """Candidato experimental: BTN y enclavamiento estático. Solo modo sombra.
+    """Hipótesis offline: BTN y memoria de demanda durante la emergencia.
 
-    Usar exclusivamente con el runner experimental que bloquea la salida física.
-    No validado para actuación, recuperación de identidad ni fallos de supervisor.
+    No es un controlador de actuación. Requiere habilitar explícitamente
+    la evaluación virtual. La política de liberación física no está validada.
     """
 
     def __init__(self, params, d_max):
@@ -64,19 +64,27 @@ class RequiredDecelAEB:
         self._a_e = 0.0
         self.d_req = 0.0
         self.btn = self.d_cmd = 0.0
-        self._static_latch = False
+        self._emergency_latch = False
         self._last_demand = 0.0
+        self._virtual_evaluation = False
+
+    def allow_virtual_evaluation(self):
+        """Habilita únicamente el cálculo experimental para pruebas aisladas."""
+        self._virtual_evaluation = True
 
     def reset(self):
         """Vuelve al reposo y borra la memoria de emergencia."""
         self.state = INACTIVO
         self._conf = 0
+        self._a_e = 0.0
         self.d_req = self.btn = self.d_cmd = 0.0
-        self._static_latch = False
+        self._emergency_latch = False
         self._last_demand = 0.0
 
     def step(self, target_valid, distance, closing_speed, ego_speed, ego_accel, target_accel, yaw_rate=0.0):
         """Devuelve (estado, demanda virtual [%], ttc)."""
+        if not self._virtual_evaluation:
+            raise RuntimeError("Evaluacion offline solamente; no usar con el controlador instalado")
         p = self.p
         a_meas = min(max(ego_accel, p["a_ego_limits"][0]), p["a_ego_limits"][1])
         self._a_e = a_e = p["a_ego_alpha"] * a_meas + (1 - p["a_ego_alpha"]) * self._a_e
@@ -92,37 +100,33 @@ class RequiredDecelAEB:
         n_conf = p["n_conf_static"] if static else p["n_conf_moving"]
         self._conf = self._conf + 1 if self.btn >= p["btn_on"] else 0
 
-        if self.state in (FRENANDO, DETENIDO):
+        # Hipótesis de evaluación: una nueva medición no prueba por sí sola
+        # que el peligro anterior haya desaparecido. La demanda virtual máxima
+        # del episodio se conserva hasta observar parada o reset externo.
+        # NO es una política de liberación física ni de autoridad.
+        if self.state == DETENIDO:
+            # No rearmar automáticamente dentro del mismo episodio.
+            pass
+        elif self._emergency_latch:
             if ego_speed < p["standstill_speed"]:
                 self.state = DETENIDO
-            elif self.state == FRENANDO:
-                if not target_valid:
-                    if not self._static_latch:
-                        self.state = INACTIVO
-                elif (not static and self.d_req < p["d_off"]
-                      and closing_speed <= p["release_closing_speed"]):
-                    self.state = INACTIVO
+            else:
+                self.state = FRENANDO
         elif ego_speed >= p["min_ego_speed"] and self._conf >= n_conf and not self._turning(yaw_rate):
             self.state = FRENANDO
-            self._static_latch = bool(static)
+            self._emergency_latch = True
         elif ego_speed >= p["min_ego_speed"] and (self.btn >= p["btn_fcw"] or ttc < p["ttc_fcw"]):
             self.state = ALERTA
         else:
             self.state = INACTIVO
 
-        if self.state == INACTIVO:
-            self._static_latch = False
-            self._last_demand = 0.0
-
         if self.state == FRENANDO:
-            if self._static_latch and not target_valid:
-                demand = self._last_demand
-            else:
-                demand = 100.0 * self.btn
-                if target_valid and static and demand > 0.0:
-                    self._last_demand = demand
+            self._last_demand = max(self._last_demand, 100.0 * self.btn)
+            demand = self._last_demand
         elif self.state == DETENIDO:
-            demand = 100.0
+            # Fin de la evaluación virtual de desaceleración; no define un
+            # comando de retención del vehículo parado.
+            demand = 0.0
         else:
             demand = 0.0
         self.d_cmd = demand / 100.0 * self.d_max
