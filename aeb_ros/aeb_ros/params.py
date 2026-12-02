@@ -35,6 +35,7 @@ DEFAULTS = {
         "a_ego_alpha": 0.3,
         "yaw_rate_max_brake": math.radians(15.0),  # [rad/s] girando más que esto solo alerta (None: sin límite)
         "release_hold_speed": 1.0,  # [m/s] si el ego vuelve a moverse estando en DETENIDO, se libera la retención
+        "hold_until_stop": True,    # en FRENANDO no suelta hasta detenerse (mando que nunca baja); solo el acelerador
     },
     "perception": {
         "lane_half_width": 1.6,     # [m]

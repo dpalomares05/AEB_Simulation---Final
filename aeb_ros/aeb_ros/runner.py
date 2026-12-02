@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from aeb_core.interfaces import EgoState
-from aeb_core.logic import DETENIDO
+from aeb_core.logic import DETENIDO, FRENANDO
 from aeb_ros import conversions as cv
 from aeb_ros.objects import LeadConfirm, ObjectTracks, TrackConfirm, select_lead, select_lead_tracks
 from aeb_ros.params import build_pipeline, merged
@@ -155,12 +155,15 @@ class AebRunner:
 
     def _release_hold(self):
         logic = self.pipe.logic
-        if logic.state != DETENIDO:
+        frenando_retenido = logic.state == FRENANDO and self.p["aeb"].get("hold_until_stop", False)
+        if logic.state != DETENIDO and not frenando_retenido:
             return ""
         thr = self.p["inputs"].get("throttle_override", 16.0)
         if math.isfinite(self.throttle) and self.throttle > thr:
-            logic.reset()
+            logic.reset()                    # el conductor acelera: suelta la frenada retenida o la parada
             return "acelerador"
+        if frenando_retenido:
+            return ""
         if math.isfinite(self.speed) and self.speed > self.p["aeb"].get("release_hold_speed", 1.0):
             logic.reset()
             return "ego_en_movimiento"
