@@ -36,6 +36,8 @@ DEFAULTS = {
         "yaw_rate_max_brake": math.radians(15.0),  # [rad/s] girando más que esto solo alerta (None: sin límite)
         "release_hold_speed": 1.0,  # [m/s] si el ego vuelve a moverse estando en DETENIDO, se libera la retención
         "hold_until_stop": True,    # en FRENANDO no suelta hasta detenerse (mando que nunca baja); solo el acelerador
+        "hold_stop_s": 1.0,         # [s] en DETENIDO, suelta tras este tiempo completamente detenido (<= 0: no suelta)
+        "stop_speed": 0.05,         # [m/s] "completamente detenido": /spdg/vehicle_speed en 0 (resolución 0.32 km/h)
     },
     "perception": {
         "lane_half_width": 1.6,     # [m]

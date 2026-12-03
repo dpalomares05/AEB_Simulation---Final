@@ -5,7 +5,7 @@ Entradas crudas (unidades del vehículo) -> conversions -> AebPipeline -> mando 
 Además del núcleo:
 - Retención en parada (DETENIDO): el núcleo la mantiene hasta un reset. Aquí se libera cuando el conductor pisa el
   acelerador (throttle > throttle_override) o si el ego vuelve a moverse (> release_hold_speed: la retención ya no
-  está actuando, p. ej. en modo sombra o con el conductor manejando).
+  está actuando, p. ej. en modo sombra o con el conductor manejando), o tras hold_stop_s completamente detenido.
 - driver_override del núcleo (anula el AEB mientras dure) queda para una señal explícita (`on_override`); el freno
   del conductor no anula el AEB.
 - Tope: min(d_max, |min_accel| de /supervisor/limits) y sin autoridad longitudinal -> 0.
@@ -56,6 +56,7 @@ class AebRunner:
         self.authority = None       # None: no ha llegado /supervisor/limits
         self.limits_stamp = None
         self._ego_stamp = None
+        self._t_quieto = None       # desde cuándo el ego está completamente detenido en DETENIDO (hold_stop_s)
 
     # ---------- entradas (t en s, unidades del vehículo) ----------
     def on_speed_kmh(self, t, kmh):
@@ -143,7 +144,7 @@ class AebRunner:
         return t - self.limits_stamp <= self.p["inputs"].get("limits_timeout", 0.5)
 
     def tick(self, t):
-        released = self._release_hold()
+        released = self._release_hold(t)
         out = self.pipe.tick(t)
         lim_fresh = self.limits_ok(t)
         limit = cv.brake_limit(self.p["aeb"]["d_max"], self.min_accel if lim_fresh else None)
@@ -153,9 +154,11 @@ class AebRunner:
         cmd = cv.accel_command(out, limit, enabled=self.enable_output, longitudinal_authority=authority)
         return Salida(out, cmd, shadow, limit, released)
 
-    def _release_hold(self):
+    def _release_hold(self, t=None):
         logic = self.pipe.logic
         frenando_retenido = logic.state == FRENANDO and self.p["aeb"].get("hold_until_stop", False)
+        if logic.state != DETENIDO:
+            self._t_quieto = None
         if logic.state != DETENIDO and not frenando_retenido:
             return ""
         thr = self.p["inputs"].get("throttle_override", 16.0)
@@ -167,4 +170,17 @@ class AebRunner:
         if math.isfinite(self.speed) and self.speed > self.p["aeb"].get("release_hold_speed", 1.0):
             logic.reset()
             return "ego_en_movimiento"
+        # Parada cumplida: tras hold_stop_s completamente detenido (< stop_speed) suelta. El tiempo vuelve a contar
+        # si el ego se mueve. hold_stop_s <= 0: retiene hasta acelerador / movimiento, como antes.
+        espera = self.p["aeb"].get("hold_stop_s", 0.0)
+        if espera > 0.0 and t is not None:
+            if math.isfinite(self.speed) and self.speed < self.p["aeb"].get("stop_speed", 0.05):
+                if self._t_quieto is None:
+                    self._t_quieto = t
+                if t - self._t_quieto >= espera:
+                    logic.reset()
+                    self._t_quieto = None
+                    return "parada_cumplida"
+            else:
+                self._t_quieto = None
         return ""
