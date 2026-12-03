@@ -39,6 +39,8 @@ aeb_node:
       yaw_rate_max_brake: 0.261799   # [rad/s] 15 °/s: girando más que esto solo alerta; -1 = sin restricción
       release_hold_speed: 1.0
       hold_until_stop: true   # en FRENANDO no suelta hasta detenerse (mando que nunca baja); el acelerador lo libera
+      hold_stop_s: 1.0        # [s] en DETENIDO, suelta tras este tiempo completamente detenido (0 = no suelta)
+      stop_speed: 0.05        # [m/s] "completamente detenido": /spdg/vehicle_speed en 0 (resolución 0.32 km/h)
 
     perception:
       lane_half_width: 1.6
